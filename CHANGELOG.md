@@ -1,3 +1,9 @@
+## 4.0.2
+
+Security:
+
+- Requires cbor 6.5.4 (`^6.5.4`, from `^6.5.3`). cbor 6.5.3 and older compare an indefinite-length (chunked) byte string by its chunks, not by its bytes, so the same map key written once as a plain byte string and once in chunks, or in two different chunkings, decoded as two keys. The duplicate-key check (`TransactionBodyDuplicateKeyException`, from 3.3.0) compares the decoded map entries with those in the bytes, so it missed such a duplicate (for example a reward address in withdrawals or an asset name in mint), while the ledger reads both as one key. cbor 6.5.4 ([shamblett/cbor#95](https://github.com/shamblett/cbor/pull/95)) compares byte strings by their bytes
+
 ## 4.0.1
 
 Bug Fix:

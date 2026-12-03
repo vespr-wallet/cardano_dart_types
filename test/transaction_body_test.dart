@@ -169,6 +169,18 @@ void main() async {
             "bf008001800201"
             "0202"
             "ff",
+        // The ledger reads a chunked byte string as its concatenated bytes. cbor 6.5.3 compared chunked byte strings by
+        // their chunks, so decoding kept both entries and the counts matched; cbor 6.5.4 (shamblett/cbor#95) fixed it.
+        "byte string key of a nested map, once in chunks":
+            "a4008001800200"
+            "09a1581c${"00" * 28}a2"
+            "410001"
+            "5f4100ff02",
+        "byte string key of a nested map, in two different chunkings":
+            "a4008001800200"
+            "09a1581c${"00" * 28}a2"
+            "5f4100ff01"
+            "5f404100ff02",
       };
       for (final MapEntry(key: name, value: bodyHex) in bodies.entries) {
         test(name, () {
