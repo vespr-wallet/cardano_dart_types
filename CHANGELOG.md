@@ -1,3 +1,9 @@
+## Unreleased
+
+Other Changes:
+
+- Tooling: Flutter 3.50.2 / Dart 3.14.2 (`.tool-versions`, which CI reads); the minimum Dart SDK constraint is unchanged
+
 ## 4.0.2
 
 Security:
