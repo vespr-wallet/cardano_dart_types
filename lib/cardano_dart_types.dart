@@ -45,6 +45,7 @@ export "src/cardano/shared/rational_number.dart";
 export "src/cardano/shared/transaction_hash.dart";
 export "src/cardano/shared/utxo.dart";
 export "src/cardano/transaction.dart";
+export "src/cardano/tx_effects.dart";
 export "src/cardano/util.dart";
 export "src/cose/cip30_constants.dart";
 export "src/cose/cose_header_map.dart";
