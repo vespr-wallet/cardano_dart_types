@@ -16,8 +16,8 @@ import "../hd/signing/signing_types.dart";
 import "../hd/signing/vote_info.dart";
 import "../hd/util/CborDeserializationException.dart";
 import "../utils/cbor_scan.dart";
-import "../utils/cbor_x.dart";
 import "../utils/transformations.dart";
+import "0_body/0_inputs/transaction_input.dart";
 import "0_body/19_voting/gov_action_id.dart";
 import "0_body/4_cert/certificate.dart";
 import "0_body/transaction_body.dart";
@@ -26,6 +26,7 @@ import "cbor_encodable.dart";
 import "metadata.dart";
 import "shared/asset.dart";
 import "shared/utxo.dart";
+import "tx_effects.dart";
 
 part "transaction.freezed.dart";
 
@@ -203,6 +204,8 @@ sealed class CardanoTransaction with _$CardanoTransaction implements CborEncodab
   /// The collateral is not part of the summary, so a transaction whose collateral exposure (the wallet's collateral
   /// inputs minus the collateral return to [receiveAddressBech32]) is above [maxCollateralAdaExposure] ADA or includes
   /// native tokens is refused with [CollateralExposureTooHighException].
+  ///
+  /// Built on [TxEffects], which has every effect of the body without the wallet's UTxOs; this resolves them.
   TxDiff diff({
     required String receiveAddressBech32,
     required String drepCredential,
@@ -223,26 +226,32 @@ sealed class CardanoTransaction with _$CardanoTransaction implements CborEncodab
       throw Exception("receiveAddressBech32 is not a base or stake address: $receiveAddressBech32");
     }
 
-    const deepEq = DeepCollectionEquality();
+    final effects = TxEffects.of(this);
+    final wallet = TxEffectsWallet(
+      receiveAddress: receiveAddress,
+      dRepKeyHash: drepCredentialBytes,
+      committeeColdKeyHash: constitutionalCommitteeColdCredentialBytes,
+      committeeHotKeyHash: constitutionalCommitteeHotCredentialBytes,
+    );
+
     final utxoByHashAndId = walletUtxos.groupFoldBy(
       (e) => "${e.identifier.transactionHash.hexValue}#${e.identifier.index}",
       (previous, element) => element,
+    );
+    List<Utxo> walletUtxosOf(List<CardanoTransactionInput> inputs) =>
+        inputs.map((e) => utxoByHashAndId["${e.transactionHash.hexValue}#${e.index}"]).nonNulls.toList();
+    Value sumOf(Iterable<Value> values, {BigInt? lovelace}) => values.fold(
+      Value.v0(lovelace: CborInt(lovelace ?? BigInt.zero)),
+      (previousValue, element) => previousValue + element,
     );
 
     // The ledger takes the collateral inputs and creates only the collateral return if a script fails. The requester
     // can arrange that (script evaluation is fixed by the body, and isValid can be switched after signing), so the
     // wallet's collateral is at risk whatever the transaction is meant to do.
-    final collateralFromThisWallet = (body.collateral?.data ?? [])
-        .map((e) => utxoByHashAndId["${e.transactionHash.hexValue}#${e.index}"])
-        .nonNulls
-        .toList();
-    final collateralSpent = collateralFromThisWallet.fold(
-      Value.v0(lovelace: CborInt(BigInt.zero)),
-      (previousValue, element) => previousValue + element.content.value,
-    );
-    final collateralReturn = body.collateralReturn;
-    final collateralReturned =
-        collateralReturn != null && deepEq.equals(collateralReturn.address.value, receiveAddress.bytes)
+    final collateralFromThisWallet = walletUtxosOf(effects.collateralInputs);
+    final collateralSpent = sumOf(collateralFromThisWallet.map((e) => e.content.value));
+    final collateralReturn = effects.collateralReturn;
+    final collateralReturned = collateralReturn != null && wallet.isOwnOutput(collateralReturn)
         ? collateralReturn.value
         : Value.v0(lovelace: CborInt(BigInt.zero));
     final collateralExposure = collateralSpent - collateralReturned;
@@ -287,57 +296,35 @@ sealed class CardanoTransaction with _$CardanoTransaction implements CborEncodab
       }
     }
 
-    final outputs = body.outputs;
+    // The summary below matches the wallet's certificates, withdrawals and votes by hash only, not by credential type
+    // as TxEffectsWallet does, and takes the withdrawal reward address from stakeBech32Encoded, which is always a key
+    // one. Kept as it was: TxDiff is pinned by tx_diff_characterization_test.dart.
+    final consumedUtxosFromThisWallet = walletUtxosOf(effects.inputs);
+    final withdrawn = effects.withdrawals
+        .where((item) => item.stakeAddressBech32 == stakeBech32Address)
+        .fold(BigInt.zero, (previousValue, element) => previousValue + element.coin);
+    final incoming = sumOf(effects.ownOutputs(wallet).map((e) => e.value));
+    final outgoing = sumOf(consumedUtxosFromThisWallet.map((e) => e.content.value), lovelace: withdrawn);
 
-    final withdrawals = body.withdrawals
-        ?.where((item) => item.stakeAddressBech32 == stakeBech32Address)
-        .fold(BigInt.zero, (previousValue, element) => previousValue + element.coin)
-        .toCborInt();
-
-    final incoming =
-        outputs //
-            .where((item) => deepEq.equals(item.address.value, receiveAddress.bytes))
-            .fold(
-              Value.v0(lovelace: CborInt(BigInt.zero)),
-              (previousValue, element) => previousValue + element.value,
-            );
-
-    final consumedUtxosFromThisWallet = body
-        .inputs
-        .data //
-        .map((e) => utxoByHashAndId["${e.transactionHash.hexValue}#${e.index}"])
-        .nonNulls;
-
-    final outgoing = consumedUtxosFromThisWallet.fold(
-      Value.v0(lovelace: withdrawals ?? CborInt(BigInt.zero)),
-      (previousValue, element) => previousValue + element.content.value,
-    );
-
-    final diff = incoming - outgoing;
-
-    final votesMap = body.votingProcedures?.voting ?? {};
-    final thisWalletVotes = votesMap.entries
-        .map((pair) {
-          final voter = pair.key;
-          final isThisWallet =
-              voter.vKeyHash.deepEquals(drepCredentialBytes) ||
-              voter.vKeyHash.deepEquals(constitutionalCommitteeHotCredentialBytes);
-          if (!isThisWallet) return <VoteInfo>[];
-          final (votes, _) = pair.value;
-          return votes.entries.map((v) => VoteInfo(action: v.key, vote: v.value.vote)).toList();
-        })
-        .flattened
+    final thisWalletVotes = effects.votes
+        .where(
+          (e) =>
+              e.voter.vKeyHash.deepEquals(drepCredentialBytes) ||
+              e.voter.vKeyHash.deepEquals(constitutionalCommitteeHotCredentialBytes),
+        )
+        .map((e) => VoteInfo(action: e.action, vote: e.procedure.vote))
         .toList();
 
     final bodyHash = body.blake2bHash256Hex();
+    final certificates = effects.certificates;
 
     bool isWalletStake(Uint8List vKeyHash) => vKeyHash.deepEquals(stakeCredentialsBytes);
     bool isWalletDRep(Uint8List vKeyHash) => vKeyHash.deepEquals(drepCredentialBytes);
 
     return TxDiff(
-      diff: diff,
-      usedUtxos: consumedUtxosFromThisWallet.toList(),
-      stakeDelegationPoolId: body.certs?.certificates
+      diff: incoming - outgoing,
+      usedUtxos: consumedUtxosFromThisWallet,
+      stakeDelegationPoolId: certificates
           .map(
             (e) => switch (e) {
               Certificate_StakeRegistrationLegacy() => null,
@@ -366,7 +353,7 @@ sealed class CardanoTransaction with _$CardanoTransaction implements CborEncodab
           .nonNulls
           .lastOrNull
           ?.bech32PoolId,
-      authorizeConstitutionalCommitteeHot: body.certs?.certificates
+      authorizeConstitutionalCommitteeHot: certificates
           .map(
             (e) => switch (e) {
               Certificate_AuthorizeCommitteeHot() =>
@@ -378,7 +365,7 @@ sealed class CardanoTransaction with _$CardanoTransaction implements CborEncodab
           )
           .nonNulls
           .lastOrNull,
-      resignConstitutionalCommitteeCold: body.certs?.certificates
+      resignConstitutionalCommitteeCold: certificates
           .map(
             (e) => switch (e) {
               Certificate_ResignCommitteeCold() =>
@@ -390,7 +377,7 @@ sealed class CardanoTransaction with _$CardanoTransaction implements CborEncodab
           )
           .nonNulls
           .lastOrNull,
-      dRepDelegation: body.certs?.certificates
+      dRepDelegation: certificates
           .map(
             (e) => switch (e) {
               Certificate_VoteDelegation() =>
@@ -418,7 +405,7 @@ sealed class CardanoTransaction with _$CardanoTransaction implements CborEncodab
           )
           .nonNulls
           .lastOrNull,
-      dRepRegistration: body.certs?.certificates
+      dRepRegistration: certificates
           .map(
             (e) => switch (e) {
               Certificate_RegisterDRep() =>
@@ -433,7 +420,7 @@ sealed class CardanoTransaction with _$CardanoTransaction implements CborEncodab
           )
           .nonNulls
           .lastOrNull,
-      dRepUpdate: body.certs?.certificates
+      dRepUpdate: certificates
           .map(
             (e) => switch (e) {
               Certificate_UpdateDRep() =>
@@ -451,7 +438,7 @@ sealed class CardanoTransaction with _$CardanoTransaction implements CborEncodab
       // Certificates apply in order, so the last one that registers or deregisters the wallet's credential decides
       // its state after the transaction. Certificates of other credentials do not change it.
       dRepDeregistration:
-          body.certs?.certificates
+          certificates
               .map(
                 (e) => switch (e) {
                   Certificate_RegisterDRep() when isWalletDRep(e.dRepCredential.vKeyHash) => false,
@@ -463,7 +450,7 @@ sealed class CardanoTransaction with _$CardanoTransaction implements CborEncodab
               .lastOrNull ??
           false,
       stakeDeregistration:
-          body.certs?.certificates
+          certificates
               .map(
                 (e) => switch (e) {
                   Certificate_StakeRegistrationLegacy() when isWalletStake(e.stakeCredential.vKeyHash) => false,
@@ -479,16 +466,14 @@ sealed class CardanoTransaction with _$CardanoTransaction implements CborEncodab
               .nonNulls
               .lastOrNull ??
           false,
-      proposals:
-          body.proposalProcedures
-              ?.mapIndexed(
-                (index, e) => ProposalDiffInfo(
-                  proposalId: GovActionId(transactionId: bodyHash, govActionIndex: index),
-                  proposal: e.govAction,
-                ),
-              )
-              .toList() ??
-          [],
+      proposals: effects.proposals
+          .mapIndexed(
+            (index, e) => ProposalDiffInfo(
+              proposalId: GovActionId(transactionId: bodyHash, govActionIndex: index),
+              proposal: e.govAction,
+            ),
+          )
+          .toList(),
       votes: thisWalletVotes,
     );
   }

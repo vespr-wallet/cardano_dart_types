@@ -1,7 +1,13 @@
-## Unreleased
+## 4.1.0
+
+New:
+
+- `TxEffects.of(transaction)` decodes what a transaction does from its body alone, without UTxOs or wallet state: its inputs, every output (`TxOutputEffect`: address, value, datum and script ref presence), fee, TTL and validity start, every certificate in body order, every withdrawal, every vote (`TxVoteEffect`, one per voter and governance action) and proposal, mint, collateral inputs, collateral return and total collateral, required signers, reference inputs, network id, treasury value and donation, and whether it has auxiliary data, an auxiliary data hash and a script data hash. Unlike `TxDiff`, it keeps several certificates of one kind and those for other credentials
+- `TxEffectsWallet` tells the wallet's own effects from others': `TxEffects.ownOutputs`/`otherOutputs` (the receive address only), `ownCertificates`/`otherCertificates` (certificates acting on the wallet's stake, DRep or committee cold key; pool certificates are never the wallet's) and `ownWithdrawals`/`otherWithdrawals` (the reward address of the receive address's stake credential). Credentials match by type and hash, so a script credential with the hash of one of the wallet's keys is someone else's
 
 Other Changes:
 
+- `CardanoTransaction.diff` is built on `TxEffects`. Its result is unchanged for every input: tests pin the `TxDiff` (or the exception) of 189 transactions and wallet views, recorded before the change
 - Tooling: Flutter 3.50.3 / Dart 3.14.3 (`.tool-versions`, which CI reads); the minimum Dart SDK constraint is unchanged
 
 ## 4.0.2
