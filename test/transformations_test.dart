@@ -33,4 +33,33 @@ void main() async {
       });
     });
   });
+
+  group("decode error messages", () {
+    const body = "00112233445566778899aabbccddeeff";
+    // Fails the hex, bech32 mixed case, bech32 character, separator and checksum checks respectively
+    final invalid = {
+      "hex": (value: "${body}zz", decode: (String s) => s.hexDecode()),
+      "bech32 mixed case": (value: "Test1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", decode: (String s) => s.bech32Decode()),
+      "bech32 character": (value: "test1bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", decode: (String s) => s.bech32Decode()),
+      "bech32 separator": (value: "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", decode: (String s) => s.bech32Decode()),
+      "bech32 checksum": (value: "test1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", decode: (String s) => s.bech32Decode()),
+    };
+
+    for (final MapEntry(key: name, value: (:value, :decode)) in invalid.entries) {
+      test("$name: throws a FormatException with a fixed message", () {
+        expect(
+          () => decode(value),
+          throwsA(
+            isA<FormatException>()
+                .having((e) => e.source, "source", isNull)
+                .having(
+                  (e) => e.toString().toLowerCase(),
+                  "text",
+                  isNot(contains(value.substring(0, 4).toLowerCase())),
+                ),
+          ),
+        );
+      });
+    }
+  });
 }
