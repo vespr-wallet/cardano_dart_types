@@ -1,3 +1,9 @@
+## 4.1.1
+
+Other Changes:
+
+- `hexDecode()` and `bech32Decode()` throw a `FormatException` with a short, fixed message for invalid input. `bech32Decode()` used to throw a different exception per kind of error; that kind is now named in the message
+
 ## 4.1.0
 
 New:

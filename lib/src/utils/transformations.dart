@@ -13,9 +13,23 @@ import "sugar.dart";
 Codec<String, String> utf8HexCodec = const Utf8Codec().fuse(const HexCodec());
 
 extension StringTransformations on String {
-  Uint8List hexDecode() => HEX.decode(this).toUint8List();
+  /// Throws a [FormatException] with a fixed message when this isn't hex.
+  Uint8List hexDecode() {
+    try {
+      return HEX.decode(this).toUint8List();
+    } on Exception catch (_, stackTrace) {
+      Error.throwWithStackTrace(const FormatException("Invalid hex"), stackTrace);
+    }
+  }
 
-  Uint8List bech32Decode() => Bech32Encoder.decodeNoHrpCheck(this, 256);
+  /// Throws a [FormatException] with a fixed message when this isn't bech32.
+  Uint8List bech32Decode() {
+    try {
+      return Bech32Encoder.decodeNoHrpCheck(this, 256);
+    } on Exception catch (err, stackTrace) {
+      Error.throwWithStackTrace(FormatException("Invalid bech32: ${err.runtimeType}"), stackTrace);
+    }
+  }
 
   Uint8List base58Decode() => Base58Decode(this).toUint8List();
 
