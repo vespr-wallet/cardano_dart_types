@@ -3,6 +3,7 @@
 Other Changes:
 
 - `hexDecode()` and `bech32Decode()` throw a `FormatException` with a short, fixed message for invalid input. `bech32Decode()` used to throw a different exception per kind of error; that kind is now named in the message
+- Tooling: Flutter 3.50.4 / Dart 3.14.4 (`.tool-versions`, which CI reads); the minimum Dart SDK constraint is unchanged
 
 ## 4.1.0
 
